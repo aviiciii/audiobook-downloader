@@ -37,7 +37,7 @@ def get_scraper(url):
     hostname = urlparse(url).hostname
     if hostname == "tokybook.com":
         return TokybookScraper()
-    if hostname == "goldenaudiobook.net":
+    if hostname in {"goldenaudiobook.net", "goldenaudiobook.com", "goldenaudiobooks.com"}:
         return GoldenAudiobookScraper()
     if hostname == "zaudiobooks.com":
         return ZaudiobooksScraper()
