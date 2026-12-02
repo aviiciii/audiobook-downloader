@@ -1,20 +1,21 @@
 import requests
 from bs4 import BeautifulSoup
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
+import json
 import re
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 
 
 class HDAudiobooksScraper:
     """
     Scrape audiobook metadata and chapter MP3 links specifically from
-    hdaudiobooks.net.
+    hdaudiobooks.com or hdaudiobooks.net.
     """
 
     def _clean_title_string(self, raw_title: str) -> Dict[str, Optional[str]]:
         """
-        Cleans the raw title string (e.g., 'Author - Title (AUDIOBOOK)')
-        and attempts to separate the author and main title.
+        Cleans the raw title string (e.g., 'Title Audiobook \u2013 Author' or
+        'Title - Author (AUDIOBOOK)') and attempts to separate the author and main title.
         """
         cleaned = raw_title.strip()
 
@@ -23,12 +24,13 @@ class HDAudiobooksScraper:
             r"\s*(\(AUDIOBOOK\)|&#8217;s)$", "", cleaned, flags=re.I
         ).strip()
 
-        # Try to split by common separators like '--', '-' or the en dash (\u2013)
-        # Note: The site uses the en dash (&#8211; or \u2013)
-        parts = re.split(r"\s*[-\u2013]\s*", cleaned, maxsplit=1)
+        # Split on a spaced hyphen or an en dash (\u2013, which the site uses),
+        # so hyphenated words in the title are left alone.
+        parts = re.split(r"\s+-\s+|\s*\u2013\s*", cleaned, maxsplit=1)
 
         if len(parts) == 2:
-            title = parts[0].strip()
+            # Drop the trailing 'Audiobook' from 'Title Audiobook \u2013 Author'
+            title = re.sub(r"\s+Audiobook$", "", parts[0].strip(), flags=re.I)
             author = parts[1].strip()
         else:
             # Fallback if separation fails
@@ -36,6 +38,25 @@ class HDAudiobooksScraper:
             title = cleaned
 
         return {"title": title, "author": author}
+
+    def _extract_playlist_urls(self, soup: BeautifulSoup) -> List[str]:
+        """
+        Returns MP3 URLs from the site's playlist player, which stores the tracks
+        as JSON in a data-playlist attribute, e.g.
+        <div class="pap-player-container" data-playlist='[{"src": "...01.mp3"}, ...]'>
+        """
+        urls = []
+        for player in soup.select("[data-playlist]"):
+            try:
+                tracks = json.loads(player["data-playlist"])
+            except (json.JSONDecodeError, TypeError):
+                continue
+            for track in tracks:
+                src = track.get("src") if isinstance(track, dict) else None
+                if src:
+                    # Track URLs contain raw spaces (e.g. '.../Red Rising/01.mp3')
+                    urls.append(quote(src, safe=":/?&=%"))
+        return urls
 
     def fetch_book_data(self, book_url: str) -> Dict[str, Any]:
         """
@@ -49,9 +70,11 @@ class HDAudiobooksScraper:
         """
         # --- Pre-fetch Setup ---
         # Ensure the URL is for the target domain
-        if urlparse(book_url).netloc != "hdaudiobooks.net":
+        supported_domains = {"hdaudiobooks.com", "hdaudiobooks.net"}
+        hostname = (urlparse(book_url).hostname or "").removeprefix("www.")
+        if hostname not in supported_domains:
             print(
-                f"Error: URL {book_url} does not match target domain hdaudiobooks.net"
+                f"Error: URL {book_url} does not match a supported HD Audiobooks domain"
             )
             return {}
 
@@ -93,24 +116,27 @@ class HDAudiobooksScraper:
             cover_url = None
 
         # 3. Extract Chapter Audio Links
-        chapters = []
-        # Target <source> tags with type="audio/mpeg" inside the main article body
-        audio_sources = soup.select('.entry source[type="audio/mpeg"]') or soup.select(
-            '.entry-box source[type="audio/mpeg"]'
-        )
+        audio_urls = self._extract_playlist_urls(soup)
+        if not audio_urls:
+            # Older pages: <source> tags with type="audio/mpeg" in the article body
+            audio_sources = soup.select(
+                '.entry source[type="audio/mpeg"]'
+            ) or soup.select('.entry-box source[type="audio/mpeg"]')
+            for source in audio_sources:
+                if source.get("src"):
+                    # Remove query parameters like '?_=1'
+                    audio_urls.append(source["src"].split("?")[0])
 
-        for index, source in enumerate(audio_sources):
-            chapter_url = source.get("src")
-            if chapter_url:
-                # Clean up the URL to remove query parameters like '?_=1'
-                clean_url = chapter_url.split("?")[0]
+        # De-duplicate while preserving order
+        audio_urls = list(dict.fromkeys(audio_urls))
 
-                chapter_title = f"Chapter {index + 1:03d}"
-
-                chapters.append({"title": chapter_title, "url": clean_url})
+        chapters = [
+            {"title": f"Chapter {index + 1:03d}", "url": url}
+            for index, url in enumerate(audio_urls)
+        ]
 
         return {
-            "site": "hdaudiobooks.net",
+            "site": "hdaudiobooks.com",
             "book_url": book_url,
             "title": title_info["title"],
             "author": title_info["author"],
@@ -122,8 +148,8 @@ class HDAudiobooksScraper:
 
 
 if __name__ == "__main__":
-    # Test URL for hdaudiobooks.net
-    TEST_URL = "https://hdaudiobooks.net/what-its-us/"
+    # Test URL for hdaudiobooks.com
+    TEST_URL = "https://hdaudiobooks.com/audiobook-red-rising-pierce-brown/"
 
     scraper = HDAudiobooksScraper()
 
