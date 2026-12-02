@@ -34,7 +34,7 @@ console = Console()
 
 def get_scraper(url):
     """Factory function to select the correct scraper based on the URL."""
-    hostname = urlparse(url).hostname
+    hostname = (urlparse(url).hostname or "").removeprefix("www.")
     if hostname == "tokybook.com":
         return TokybookScraper()
     if hostname in {"goldenaudiobook.net", "goldenaudiobook.com", "goldenaudiobooks.com"}:

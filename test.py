@@ -26,8 +26,8 @@ TEST_URLS = {
         "https://fulllengthaudiobooks.com/john-green-looking-for-alaska-audiobook-2/",
     ],
     "hdaudiobooks": [
-        "https://hdaudiobooks.com/what-its-us/",
         "https://hdaudiobooks.com/audiobook-red-rising-pierce-brown/",
+        "https://hdaudiobooks.com/against-the-wall/",
     ],
     "bigaudiobooks": [
         "https://bigaudiobooks.net/gillian-flynn-dark-places-audiobook/",
