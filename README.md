@@ -20,6 +20,7 @@ This Python script downloads all chapters of an audiobook from `tokybook.com` or
 * [tokybook.com](https://tokybook.com)
 * [zaudiobooks.com](https://zaudiobooks.com)
 * [fulllengthaudiobooks.net](https://fulllengthaudiobooks.net/)
+* [fulllengthaudiobooks.com](https://fulllengthaudiobooks.com/)
 * [hdaudiobooks.net](https://hdaudiobooks.net/)
 * [bigaudiobooks.net](https://bigaudiobooks.net/)
 * [goldenaudiobook.com](https://goldenaudiobook.com) (only on Mac)
@@ -96,7 +97,7 @@ python main.py # or python3 main.py on some systems
 
 The script will then prompt you to enter the following information:
 
-* The URL for the audiobook. (It must be from `tokybook.com`, `zaudiobooks.com`, `fulllengthaudiobooks.net`, `hdaudiobooks.net`, `bigaudiobooks.net` or `goldenaudiobook.com`.)
+* The URL for the audiobook. (It must be from `tokybook.com`, `zaudiobooks.com`, `fulllengthaudiobooks.net`, `fulllengthaudiobooks.com`, `hdaudiobooks.net`, `bigaudiobooks.net` or `goldenaudiobook.com`.)
 * Optional details like the author, cover image URL, year, and narrator.
 
 After you provide the details, it will display a summary table, and the download will begin.

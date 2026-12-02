@@ -39,7 +39,7 @@ def get_scraper(url):
         return GoldenAudiobookScraper()
     if "zaudiobooks.com" in url:
         return ZaudiobooksScraper()
-    if "fulllengthaudiobooks.net" in url:
+    if "fulllengthaudiobooks.net" in url or "fulllengthaudiobooks.com" in url:
         return FulllengthAudiobooksScraper()
     if "hdaudiobooks.net" in url:
         return HDAudiobooksScraper()
