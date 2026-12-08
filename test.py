@@ -33,6 +33,9 @@ TEST_URLS = {
         "https://bigaudiobooks.net/gillian-flynn-dark-places-audiobook/",
         "https://bigaudiobooks.net/1984/",
     ],
+    "dailyaudiobooks": [
+        "https://dailyaudiobooks.com/secrets-of-the-millionaire-mind-audiobook/",
+    ],
 }
 
 

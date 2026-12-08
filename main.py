@@ -26,6 +26,7 @@ from scrapers.zaudiobooks import ZaudiobooksScraper
 from scrapers.fulllengthaudiobooks import FulllengthAudiobooksScraper
 from scrapers.hdaudiobooks import HDAudiobooksScraper
 from scrapers.bigaudiobooks import BigAudiobooksScraper
+from scrapers.dailyaudiobooks import DailyAudiobooksScraper
 from utils import sanitize_book_title, parse_chapter_ranges
 
 
@@ -47,6 +48,8 @@ def get_scraper(url):
         return HDAudiobooksScraper()
     if hostname == "bigaudiobooks.net":
         return BigAudiobooksScraper()
+    if hostname == "dailyaudiobooks.com":
+        return DailyAudiobooksScraper()
     return None
 
 
