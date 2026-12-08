@@ -32,6 +32,13 @@ This Python script downloads all chapters of an audiobook from `tokybook.com` or
 * Embeds essential ID3 tags into each MP3 file for proper organization in media players.
 * Saves the organized, tagged files into an `Audiobooks` folder in the script's directory.
 * Displays a summary table of all metadata before starting the download.
+* Retries failed parts up to five attempts before moving to the next part, and lists any remaining failures.
+
+`download_and_tag_audiobook(book_data)` returns `True` when every selected part
+was downloaded and tagged or skipped because it already exists; otherwise it
+returns `False`. The command exits with status `1` if any selected part fails.
+New downloads use temporary files until downloading and tagging succeed, so
+interrupted downloads are not mistaken for completed MP3s on the next run.
 
 ---
 

@@ -63,17 +63,17 @@ def run_real_test(book_url: str) -> bool:
     old_cwd = os.getcwd()
     os.chdir(base_dir)
     try:
-        ad.download_and_tag_audiobook(book_data)
+        success = ad.download_and_tag_audiobook(book_data)
     finally:
         os.chdir(old_cwd)
     check_dir = base_dir / "Audiobooks" / book_data["title"]
     # Check if MP3s were created
     downloaded = list(check_dir.glob("*.mp3"))
-    if len(downloaded) >= 2:
+    if success and len(downloaded) >= 2:
         console.print(f"[bold green]✓ Test Passed: {book_url}[/bold green]")
         return True
     else:
-        console.print(f"[bold red]✗ Test Failed: No MP3s found[/bold red]")
+        console.print("[bold red]✗ Test Failed: Download incomplete[/bold red]")
         return False
 
 

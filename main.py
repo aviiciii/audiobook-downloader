@@ -1,7 +1,6 @@
 import os
 import requests
 import subprocess
-from http.client import IncompleteRead
 from urllib.parse import urlparse
 from mutagen.id3 import (
     ID3,
@@ -28,7 +27,6 @@ from scrapers.hdaudiobooks import HDAudiobooksScraper
 from scrapers.bigaudiobooks import BigAudiobooksScraper
 from utils import sanitize_book_title, parse_chapter_ranges
 
-
 console = Console()
 
 
@@ -37,7 +35,11 @@ def get_scraper(url):
     hostname = (urlparse(url).hostname or "").removeprefix("www.")
     if hostname == "tokybook.com":
         return TokybookScraper()
-    if hostname in {"goldenaudiobook.net", "goldenaudiobook.com", "goldenaudiobooks.com"}:
+    if hostname in {
+        "goldenaudiobook.net",
+        "goldenaudiobook.com",
+        "goldenaudiobooks.com",
+    }:
         return GoldenAudiobookScraper()
     if hostname == "zaudiobooks.com":
         return ZaudiobooksScraper()
@@ -50,7 +52,8 @@ def get_scraper(url):
     return None
 
 
-def download_and_tag_audiobook(book_data):
+def download_and_tag_audiobook(book_data) -> bool:
+    """Download and tag selected chapters; return False if any chapter fails."""
     sanitized_title = book_data["title"]
     author_name = book_data.get("author")
     narrator_name = book_data.get("narrator")
@@ -66,203 +69,224 @@ def download_and_tag_audiobook(book_data):
         f"\n[green]Found {total_chapters} chapters. Starting download...[/green]\n"
     )
 
-    with Progress() as progress:
+    if not total_chapters:
+        console.print("[red]No chapters to download.[/red]")
+        return False
+
+    failed_chapters = []
+    with Progress() as progress, requests.Session() as session:
         task = progress.add_task(
             f"[cyan]Downloading {sanitized_title}...", total=total_chapters
         )
-        session = requests.Session()
         for i, chapter in enumerate(book_data["chapters"], start=1):
             link = chapter["url"]
             chapter_title = chapter["title"]
-            # Formatting chapter names with leading zeros for sorting (e.g., Chapter 001.mp3)
-            # This handles the user request for "f'Chapter {i:03}'" naming if the scraped title isn't sufficient
-            # But usually we respect the scraped title.
-            # If you specifically want to force the naming convention:
-            # chapter_filename = f"Chapter {i:03}.mp3"
-            # final_file_name = os.path.join(book_dir, chapter_filename)
-
             final_file_name = os.path.join(book_dir, f"{chapter_title}.mp3")
 
-            try:
-                # --- CHECK IF FILE EXISTS ---
-                if os.path.exists(final_file_name):
-                    # For Tokybook, the user requested "Smart Resume" logic (redownload last file).
-                    # Since this loop runs linearly 1..N, if we find a file exists:
-                    # 1. We check if the NEXT file also exists.
-                    # 2. If the NEXT file exists, we assume THIS one is fine and skip.
-                    # 3. If the NEXT file does NOT exist, we assume THIS one is the "last modified" and redownload it.
+            # --- CHECK IF FILE EXISTS ---
+            if os.path.exists(final_file_name):
+                # For Tokybook, the user requested "Smart Resume" logic (redownload last file).
+                # Since this loop runs linearly 1..N, if we find a file exists:
+                # 1. We check if the NEXT file also exists.
+                # 2. If the NEXT file exists, we assume THIS one is fine and skip.
+                # 3. If the NEXT file does NOT exist, we assume THIS one is the "last modified" and redownload it.
 
-                    next_chapter_idx = i  # 'i' is 1-based, list is 0-based, so book_data["chapters"][i] is the NEXT one
-                    is_last_existing = False
+                next_chapter_idx = i  # 'i' is 1-based, list is 0-based, so book_data["chapters"][i] is the NEXT one
+                is_last_existing = False
 
-                    if next_chapter_idx < len(book_data["chapters"]):
-                        # Construct next filename to check
-                        next_title = book_data["chapters"][next_chapter_idx]["title"]
-                        next_path = os.path.join(book_dir, f"{next_title}.mp3")
-                        if not os.path.exists(next_path):
-                            is_last_existing = True
-                    else:
-                        # This is the very last chapter of the book and it exists
+                if next_chapter_idx < len(book_data["chapters"]):
+                    # Construct next filename to check
+                    next_title = book_data["chapters"][next_chapter_idx]["title"]
+                    next_path = os.path.join(book_dir, f"{next_title}.mp3")
+                    if not os.path.exists(next_path):
                         is_last_existing = True
+                else:
+                    # This is the very last chapter of the book and it exists
+                    is_last_existing = True
 
-                    if book_data.get("site") == "tokybook.com" and is_last_existing:
-                        progress.log(
-                            f"[yellow]Resume detected: Redownloading last found file ({chapter_title})...[/yellow]"
-                        )
-                        # Allow to fall through to download logic below
-                    else:
-                        progress.log(
-                            f"[dim]Skipping {chapter_title}, already exists.[/dim]"
-                        )
-                        progress.advance(task)
-                        continue
-
-                # --- DOWNLOAD LOGIC ---
-
-                # 1. TOKYBOOK (New Parallel Downloader)
-                if book_data.get("site") == "tokybook.com":
+                if book_data.get("site") == "tokybook.com" and is_last_existing:
                     progress.log(
-                        f"[cyan]Downloading {chapter_title} (Parallel)...[/cyan]"
+                        f"[yellow]Resume detected: Redownloading last found file ({chapter_title})...[/yellow]"
                     )
-                    # Download to a temporary TS file first (Tokybook streams are MPEG-TS)
-                    temp_ts_file = os.path.join(book_dir, f"{chapter_title}.ts")
-                    TokybookScraper.download_chapter(
-                        chapter, book_data, temp_ts_file, progress
-                    )
-
-                    # Convert TS to proper MP3 using FFmpeg to ensure metadata tags work
-                    progress.log(f"[dim]Converting {chapter_title} to MP3...[/dim]")
-                    try:
-                        subprocess.run(
-                            [
-                                "ffmpeg",
-                                "-i",
-                                temp_ts_file,
-                                "-y",  # Overwrite output
-                                "-vn",  # No video
-                                "-acodec",
-                                "libmp3lame",
-                                "-q:a",
-                                "2",  # VBR Quality ~190kbps
-                                "-loglevel",
-                                "error",
-                                final_file_name,
-                            ],
-                            check=True,
-                        )
-
-                        # Cleanup temp file
-                        if os.path.exists(temp_ts_file):
-                            os.remove(temp_ts_file)
-
-                    except subprocess.CalledProcessError:
-                        progress.log(
-                            f"[red]FFmpeg conversion failed for {chapter_title}[/red]"
-                        )
-                        continue
-                # 2. GOLDEN / ZAUDIO (Session based)
-                elif (
-                    book_data.get("site") == "goldenaudiobook.net"
-                    or book_data.get("site") == "zaudiobooks.com"
-                ):
-                    headers = book_data.get("site_headers", {})
-                    progress.log(f"[cyan]Downloading {chapter_title}...[/cyan]")
-                    download_chapters_session(
-                        session, link, final_file_name, headers, chapter_title, progress
-                    )
-
-                # 3. GENERIC FALLBACK (yt-dlp)
+                    # Allow to fall through to download logic below
                 else:
                     progress.log(
-                        f"[cyan]Downloading {chapter_title} (yt-dlp)...[/cyan]"
+                        f"[dim]Skipping {chapter_title}, already exists.[/dim]"
                     )
-                    output_template = os.path.join(book_dir, f"{chapter_title}.%(ext)s")
-                    command = [
-                        "yt-dlp",
-                        "-x",
-                        "--audio-format",
-                        "mp3",
-                        "--audio-quality",
-                        "0",
-                        "--retries",
-                        "5",
-                    ]
-                    if book_data.get("site_headers"):
-                        for key, value in book_data["site_headers"].items():
-                            command.extend(["--add-header", f"{key}: {value}"])
+                    progress.advance(task)
+                    continue
 
-                    command.extend(["-o", output_template, link])
-                    result = subprocess.run(command, capture_output=True, text=True)
-
-                    if result.returncode != 0:
-                        progress.log(f"[red]Error downloading {chapter_title}[/red]")
-                        continue
-
-                # --- Add ID3 tags ---
+            temp_file_name = os.path.join(book_dir, f"{chapter_title}.partial.mp3")
+            for attempt in range(5):
                 try:
-                    audio = ID3(final_file_name)
-                except ID3NoHeaderError:
-                    audio = ID3()
+                    # A previous interrupted conversion may have left an incomplete MP3.
+                    if os.path.exists(temp_file_name):
+                        os.remove(temp_file_name)
+                    # --- DOWNLOAD LOGIC ---
 
-                audio.add(TALB(encoding=3, text=sanitized_title))
-                audio.add(TCON(encoding=3, text="Audiobook"))
-                audio.add(TRCK(encoding=3, text=f"{i}/{total_chapters}"))
-                audio.add(TIT2(encoding=3, text=chapter_title))
-                if author_name:
-                    audio.add(TPE1(encoding=3, text=author_name))
-                if narrator_name:
-                    audio.add(TPE2(encoding=3, text=narrator_name))
-                if year_text:
-                    audio.add(TDRC(encoding=3, text=year_text))
-                if artwork_data and mime_type:
-                    audio.add(
-                        APIC(
-                            encoding=3,
-                            mime=mime_type,
-                            type=3,
-                            desc="Cover",
-                            data=artwork_data,
+                    # 1. TOKYBOOK (New Parallel Downloader)
+                    if book_data.get("site") == "tokybook.com":
+                        progress.log(
+                            f"[cyan]Downloading {chapter_title} (Parallel)...[/cyan]"
                         )
+                        # Download to a temporary TS file first (Tokybook streams are MPEG-TS)
+                        temp_ts_file = os.path.join(book_dir, f"{chapter_title}.ts")
+                        TokybookScraper.download_chapter(
+                            chapter, book_data, temp_ts_file, progress
+                        )
+
+                        # Convert TS to proper MP3 using FFmpeg to ensure metadata tags work
+                        progress.log(f"[dim]Converting {chapter_title} to MP3...[/dim]")
+                        try:
+                            subprocess.run(
+                                [
+                                    "ffmpeg",
+                                    "-i",
+                                    temp_ts_file,
+                                    "-y",  # Overwrite output
+                                    "-vn",  # No video
+                                    "-acodec",
+                                    "libmp3lame",
+                                    "-q:a",
+                                    "2",  # VBR Quality ~190kbps
+                                    "-loglevel",
+                                    "error",
+                                    temp_file_name,
+                                ],
+                                check=True,
+                            )
+
+                            # Cleanup temp file
+                            if os.path.exists(temp_ts_file):
+                                os.remove(temp_ts_file)
+
+                        except subprocess.CalledProcessError:
+                            progress.log(
+                                f"[red]FFmpeg conversion failed for {chapter_title}[/red]"
+                            )
+                            raise
+                    # 2. GOLDEN / ZAUDIO (Session based)
+                    elif (
+                        book_data.get("site") == "goldenaudiobook.net"
+                        or book_data.get("site") == "zaudiobooks.com"
+                    ):
+                        headers = book_data.get("site_headers", {})
+                        progress.log(f"[cyan]Downloading {chapter_title}...[/cyan]")
+                        download_chapters_session(
+                            session, link, temp_file_name, headers
+                        )
+
+                    # 3. GENERIC FALLBACK (yt-dlp)
+                    else:
+                        progress.log(
+                            f"[cyan]Downloading {chapter_title} (yt-dlp)...[/cyan]"
+                        )
+                        output_template = os.path.join(
+                            book_dir, f"{chapter_title}.partial.%(ext)s"
+                        )
+                        command = [
+                            "yt-dlp",
+                            "-x",
+                            "--audio-format",
+                            "mp3",
+                            "--audio-quality",
+                            "0",
+                            "--retries",
+                            "5",
+                        ]
+                        if book_data.get("site_headers"):
+                            for key, value in book_data["site_headers"].items():
+                                command.extend(["--add-header", f"{key}: {value}"])
+
+                        command.extend(["-o", output_template, link])
+                        result = subprocess.run(command, capture_output=True, text=True)
+
+                        if result.returncode != 0:
+                            progress.log(
+                                f"[red]Error downloading {chapter_title}[/red]"
+                            )
+                            raise RuntimeError(
+                                result.stderr.strip() or "yt-dlp download failed"
+                            )
+
+                    if os.path.getsize(temp_file_name) == 0:
+                        raise RuntimeError("Downloaded audio file is empty")
+
+                    # --- Add ID3 tags ---
+                    try:
+                        audio = ID3(temp_file_name)
+                    except ID3NoHeaderError:
+                        audio = ID3()
+
+                    audio.add(TALB(encoding=3, text=sanitized_title))
+                    audio.add(TCON(encoding=3, text="Audiobook"))
+                    audio.add(TRCK(encoding=3, text=f"{i}/{total_chapters}"))
+                    audio.add(TIT2(encoding=3, text=chapter_title))
+                    if author_name:
+                        audio.add(TPE1(encoding=3, text=author_name))
+                    if narrator_name:
+                        audio.add(TPE2(encoding=3, text=narrator_name))
+                    if year_text:
+                        audio.add(TDRC(encoding=3, text=year_text))
+                    if artwork_data and mime_type:
+                        audio.add(
+                            APIC(
+                                encoding=3,
+                                mime=mime_type,
+                                type=3,
+                                desc="Cover",
+                                data=artwork_data,
+                            )
+                        )
+                    audio.save(temp_file_name, v2_version=3)
+
+                    os.replace(temp_file_name, final_file_name)
+                except Exception as e:
+                    progress.log(
+                        f"[yellow]Attempt {attempt + 1}/5 failed for {chapter_title}: {e}[/yellow]"
                     )
-                audio.save(final_file_name, v2_version=3)
+                    if attempt < 4:
+                        time.sleep(2**attempt)
+                    else:
+                        failed_chapters.append(chapter_title)
+                        progress.log(
+                            f"[red]Failed {chapter_title} after 5 attempts.[/red]"
+                        )
+                else:
+                    progress.log(f"[green]✔ Completed {chapter_title}[/green]")
+                    break
+                finally:
+                    try:
+                        if os.path.exists(temp_file_name):
+                            os.remove(temp_file_name)
+                    except OSError as e:
+                        progress.log(
+                            f"[yellow]Could not remove {temp_file_name}: {e}[/yellow]"
+                        )
 
-            except Exception as e:
-                console.print(f"[red]Error downloading {chapter_title}: {e}[/red]")
-
-            progress.log(f"[green]✔ Completed {chapter_title}[/green]")
             progress.advance(task)
 
+    if failed_chapters:
+        console.print(
+            f"\n[bold red]Download incomplete: {len(failed_chapters)}/{total_chapters} "
+            f"chapters failed: {', '.join(failed_chapters)}[/bold red]"
+        )
+        return False
+
     console.print(
-        "\n[bold green]All chapters downloaded and tagged successfully![/bold green]"
+        "\n[bold green]All selected chapters downloaded and tagged successfully![/bold green]"
     )
+    return True
 
 
-def download_chapters_session(
-    session, url, final_file_name, headers, chapter_title, progress
-):
-    max_attempts = 5
-    for attempt in range(max_attempts):
-        try:
-            with session.get(url, headers=headers, stream=True, timeout=(10, 180)) as r:
-                if r.status_code == 403:
-                    raise requests.exceptions.HTTPError("403 Forbidden")
-                r.raise_for_status()
-                with open(final_file_name, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=8192):
-                        if chunk:
-                            f.write(chunk)
-            return
-        except (requests.exceptions.RequestException, IncompleteRead) as e:
-            progress.log(
-                f"[yellow]Attempt {attempt + 1} failed for {chapter_title}: {e}[/yellow] [link={url}]{url}[/link]"
-            )
-            if isinstance(e, requests.exceptions.HTTPError) and "403" in str(e):
-                subprocess.run(["open", url])  # works only on macOS
-            if attempt < max_attempts - 1:
-                time.sleep(5**attempt)
-    raise Exception(
-        f"Failed to download {chapter_title} ({url}) after {max_attempts} attempts"
-    )
+def download_chapters_session(session, url, final_file_name, headers):
+    """Download one part; the shared download loop handles retries."""
+    with session.get(url, headers=headers, stream=True, timeout=(10, 180)) as r:
+        r.raise_for_status()
+        with open(final_file_name, "wb") as f:
+            for chunk in r.iter_content(chunk_size=8192):
+                if chunk:
+                    f.write(chunk)
 
 
 if __name__ == "__main__":
@@ -345,9 +369,13 @@ if __name__ == "__main__":
         console.print(
             "Downloaded chapters will be skipped. To redownload any chapter delete it in the downloads folder."
         )
-        selection = console.input(
-            "\n[yellow]Enter chapter numbers/ranges to download: [/yellow]"
-        ).lower().strip()
+        selection = (
+            console.input(
+                "\n[yellow]Enter chapter numbers/ranges to download: [/yellow]"
+            )
+            .lower()
+            .strip()
+        )
         selected_indices = parse_chapter_ranges(selection, total_chapters)
 
         if not selected_indices:
@@ -405,4 +433,4 @@ if __name__ == "__main__":
             )
 
     # --- 4. Start the download process ---
-    download_and_tag_audiobook(book_data)
+    raise SystemExit(0 if download_and_tag_audiobook(book_data) else 1)
